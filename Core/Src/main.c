@@ -18,14 +18,18 @@
 /* USER CODE END Header */
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
+#include "usb_device.h"
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include <stdint.h>
 #include <stdio.h>
 #include "bsp_pwm.h"
 #include "bsp_traj.h"
+#include "bsp_mpu6050.h"
 #include "stm32f1xx_hal.h"
 #include "stm32f1xx_hal_tim.h"
+#include "bsp_usb.h"
 
 /* USER CODE END Includes */
 
@@ -45,12 +49,12 @@
 /* USER CODE END PM */
 
 /* Private variables ---------------------------------------------------------*/
+I2C_HandleTypeDef hi2c1;
+
 TIM_HandleTypeDef htim2;
 TIM_HandleTypeDef htim3;
 
 UART_HandleTypeDef huart2;
-
-PCD_HandleTypeDef hpcd_USB_FS;
 
 /* USER CODE BEGIN PV */
 
@@ -60,9 +64,9 @@ PCD_HandleTypeDef hpcd_USB_FS;
 void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
 static void MX_USART2_UART_Init(void);
-static void MX_USB_PCD_Init(void);
 static void MX_TIM2_Init(void);
 static void MX_TIM3_Init(void);
+static void MX_I2C1_Init(void);
 /* USER CODE BEGIN PFP */
 
 /* USER CODE END PFP */
@@ -106,9 +110,10 @@ int main(void)
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
   MX_USART2_UART_Init();
-  MX_USB_PCD_Init();
   MX_TIM2_Init();
   MX_TIM3_Init();
+  MX_I2C1_Init();
+  MX_USB_DEVICE_Init();
   /* USER CODE BEGIN 2 */
 printf("chuankou\r\n");
 printf("System clock:%lu Hz\r\n",SystemCoreClock);
@@ -119,23 +124,48 @@ HAL_TIM_PWM_Start(&htim2, TIM_CHANNEL_4);
 HAL_TIM_Base_Start_IT(&htim3);
 Traj_Init();
 Set_All_Targets(90.0, 90.0, 90.0, 90.0);
+if (MPU6050_Init() == 0) {
+    printf("MPU6050 初始化失败！\r\n");
+} else {
+    printf("MPU6050 就绪，正在校准，请保持静止...\r\n");
+    MPU6050_Calibrate(); // 上电静止校准
+}
+MX_USB_DEVICE_Init();//启动底层usb硬件引擎
   /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
-  while (1)
-  {HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);
-    HAL_Delay(500);
-    if (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_0)==GPIO_PIN_RESET) {
-      HAL_Delay(20);
+
+uint32_t last_led_tick = 0;
+uint32_t last_usb_tick = 0;
+
+
+while (1)
+{
+  // 1. T0的1Hz灯闪烁 (500ms翻转一次，完全不受其他代码影响)
+  if (HAL_GetTick() - last_led_tick >= 500) {
       HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);
-      while(HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_0)==GPIO_PIN_RESET);
-    
-    }
-    Set_All_Targets(180.0, 45.0, 120.0, 60.0);
-    HAL_Delay(3000);
-    Set_All_Targets(90.0, 90.0, 90.0, 90.0);
-    HAL_Delay(3000);
+      last_led_tick = HAL_GetTick();
+  }
+
+  // 2. T0的按键检测
+  if (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_0) == GPIO_PIN_RESET) {
+      HAL_Delay(20); 
+      if (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_0) == GPIO_PIN_RESET) {
+          HAL_GPIO_TogglePin(LED_GPIO_Port, LED_Pin);
+          while (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_0) == GPIO_PIN_RESET); // 等松手
+      }
+  }
+  //每50ms向上位机发送一次状态帧（20hz）
+  if (HAL_GetTick()-last_usb_tick>=50) {
+    last_usb_tick=HAL_GetTick();
+    Send_Status_Frame();//bsp_usb.c
+  
+  }
+
+ 
+      
+     
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
@@ -187,6 +217,40 @@ void SystemClock_Config(void)
   {
     Error_Handler();
   }
+}
+
+/**
+  * @brief I2C1 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_I2C1_Init(void)
+{
+
+  /* USER CODE BEGIN I2C1_Init 0 */
+
+  /* USER CODE END I2C1_Init 0 */
+
+  /* USER CODE BEGIN I2C1_Init 1 */
+
+  /* USER CODE END I2C1_Init 1 */
+  hi2c1.Instance = I2C1;
+  hi2c1.Init.ClockSpeed = 400000;
+  hi2c1.Init.DutyCycle = I2C_DUTYCYCLE_2;
+  hi2c1.Init.OwnAddress1 = 0;
+  hi2c1.Init.AddressingMode = I2C_ADDRESSINGMODE_7BIT;
+  hi2c1.Init.DualAddressMode = I2C_DUALADDRESS_DISABLE;
+  hi2c1.Init.OwnAddress2 = 0;
+  hi2c1.Init.GeneralCallMode = I2C_GENERALCALL_DISABLE;
+  hi2c1.Init.NoStretchMode = I2C_NOSTRETCH_DISABLE;
+  if (HAL_I2C_Init(&hi2c1) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN I2C1_Init 2 */
+
+  /* USER CODE END I2C1_Init 2 */
+
 }
 
 /**
@@ -339,37 +403,6 @@ static void MX_USART2_UART_Init(void)
 }
 
 /**
-  * @brief USB Initialization Function
-  * @param None
-  * @retval None
-  */
-static void MX_USB_PCD_Init(void)
-{
-
-  /* USER CODE BEGIN USB_Init 0 */
-
-  /* USER CODE END USB_Init 0 */
-
-  /* USER CODE BEGIN USB_Init 1 */
-
-  /* USER CODE END USB_Init 1 */
-  hpcd_USB_FS.Instance = USB;
-  hpcd_USB_FS.Init.dev_endpoints = 8;
-  hpcd_USB_FS.Init.speed = PCD_SPEED_FULL;
-  hpcd_USB_FS.Init.low_power_enable = DISABLE;
-  hpcd_USB_FS.Init.lpm_enable = DISABLE;
-  hpcd_USB_FS.Init.battery_charging_enable = DISABLE;
-  if (HAL_PCD_Init(&hpcd_USB_FS) != HAL_OK)
-  {
-    Error_Handler();
-  }
-  /* USER CODE BEGIN USB_Init 2 */
-
-  /* USER CODE END USB_Init 2 */
-
-}
-
-/**
   * @brief GPIO Initialization Function
   * @param None
   * @retval None
@@ -411,6 +444,20 @@ static void MX_GPIO_Init(void)
 /* USER CODE BEGIN 4 */
 void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim){
   if (htim->Instance==TIM3) {
+     // 1. 实时更新传感器数据
+        MPU6050_Update(); 
+
+        // 2. 断开 SDA 的 1 秒安全态检测
+        static uint16_t err_cnt = 0; //Error Counter 错误计数器
+        if (mpu6050_error_flag == 1) {
+            err_cnt++;
+            if (err_cnt >= 1000) { // 加到1秒 (1000ms)
+                // 触发安全态，让所有目标角等于当前角，瞬间停住
+                Set_All_Targets(current_angle[0], current_angle[1], current_angle[2], current_angle[3]);
+            }
+        } else {
+            err_cnt = 0; // 正常就清零
+        }
   Traj_Update();
   }
 }

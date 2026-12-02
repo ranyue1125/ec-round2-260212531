@@ -47,6 +47,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
 Core/Src/bsp_pwm.c
 Core/Src/bsp_traj.c
 Core/Src/bsp_mpu6050.c
+Core/Src/bsp_usb.c
     # Add user sources here
 )
 

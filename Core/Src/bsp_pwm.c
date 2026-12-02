@@ -8,7 +8,7 @@ void Set_Servo_Angle(uint8_t channel,float angle)
 {
     if(angle<0.0f) angle=0.0f;
     if(angle>180.0f) angle=180.0f;
-    uint16_t pulse=SERVO_MIN+(uint16_t)((angle/180.0f)*(SERVO_MAX-SERVO_MIN));
+    uint16_t pulse=SERVO_MIN+(uint16_t)((angle/180.0f)*(SERVO_MAX-SERVO_MIN));//脉宽映射
     switch (channel) {
         case 1:
         __HAL_TIM_SET_COMPARE(&htim2,TIM_CHANNEL_1,pulse);
